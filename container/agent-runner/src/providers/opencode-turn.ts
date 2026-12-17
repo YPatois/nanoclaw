@@ -356,17 +356,34 @@ export async function reconcileOpenCodeTurn(
   if (!assistants.some((message) => message.info.id === result.info.id)) {
     throw new Error('OpenCode returned an assistant from another turn; refusing to replay');
   }
+
   const parts = new Set<string>();
   const text: string[] = [];
+  let reasoningBlock = '';
   for (const message of assistants) {
     // A recovered overflow record is not the outcome, and a summary is internal context.
     if (message.info.summary || message.info.error) continue;
     if (result.info.error && message.info.time.completed === undefined) continue;
+
     for (const part of message.parts) {
-      if (part.type !== 'text' || part.ignored || !part.text || parts.has(part.id)) continue;
+      if ((part.type !== 'text' && part.type !== 'reasoning') || (part.ignored && part.type !== 'reasoning') || !part.text || parts.has(part.id)) continue;
       parts.add(part.id);
-      text.push(part.text);
+      if (part.type === 'reasoning') {
+        const quoted = part.text.trim().split('\n').map((line) => `> ${line}`).join('\n');
+        reasoningBlock += `> **Thinking:**\n>\n${quoted}\n\n`;
+      } else {
+        text.push(part.text);
+      }
     }
   }
-  return text.join('\n\n') || null;
+
+  const combined = text.join('\n\n');
+  if (!combined && !reasoningBlock) return null;
+  if (reasoningBlock) {
+    if (/<message\b[^>]*>/.test(combined)) {
+      return combined.replace(/(<message\b[^>]*>)/, `$1\n${reasoningBlock}`);
+    }
+    return `${reasoningBlock}${combined}`;
+  }
+  return combined;
 }
